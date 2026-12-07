@@ -330,4 +330,160 @@ function printReport(list, period, note, fileTag) {
   rows.forEach(function (e) {
     var T = tot[e.type]; T.s += Number(e.amount) || 0; T.n++;
     if (e.type === 'Donation') { T.i += Number(e.items) || 0; T.k += Number(e.kg) || 0; }
-    var key = e.type + '|' + e.category, c = cats[key
+    var key = e.type + '|' + e.category, c = cats[key] = cats[key] || { type: e.type, cat: e.category, n: 0, s: 0, i: 0, k: 0 };
+    c.n++; c.s += Number(e.amount) || 0; c.i += Number(e.items) || 0; c.k += Number(e.kg) || 0;
+  });
+  var H = TX[lang].csvHead, d = new Date();
+  var h = '<h1>' + esc(t('rTitle')) + '</h1><p class="pmeta">' + esc(t('rPeriod')) + ': <b>' + esc(period) + '</b>' + (note ? ' · ' + esc(t('rFilter')) + ': ' + esc(note) : '') + ' · ' + esc(t('rMade')) + ': ' + esc(showDate(ymd(d))) + '</p>';
+  h += '<table><thead><tr><th>' + esc(t('rTotal')) + '</th><th class="r">' + esc(H[4]) + '</th><th class="r">' + esc(t('rEntriesCol')) + '</th><th class="r">' + esc(H[5]) + '</th><th class="r">' + esc(H[6]) + '</th></tr></thead><tbody>' +
+    '<tr><td>' + esc(t('expenses')) + '</td><td class="r">' + money(tot.Expense.s) + '</td><td class="r">' + tot.Expense.n + '</td><td class="r"></td><td class="r"></td></tr>' +
+    '<tr><td>' + esc(t('donations')) + '</td><td class="r">' + money(tot.Donation.s) + '</td><td class="r">' + tot.Donation.n + '</td><td class="r">' + (tot.Donation.i ? num3(tot.Donation.i) : '') + '</td><td class="r">' + (tot.Donation.k ? num3(tot.Donation.k) : '') + '</td></tr></tbody></table>';
+  var ck = Object.keys(cats).sort(function (a, b) { return cats[a].type === cats[b].type ? cats[b].s - cats[a].s : (cats[a].type === 'Expense' ? -1 : 1); });
+  if (ck.length) {
+    h += '<h2>' + esc(t('rByCat')) + '</h2><table><thead><tr><th>' + esc(H[1]) + '</th><th>' + esc(H[2]) + '</th><th class="r">' + esc(t('rEntriesCol')) + '</th><th class="r">' + esc(H[4]) + '</th><th class="r">' + esc(H[5]) + '</th><th class="r">' + esc(H[6]) + '</th></tr></thead><tbody>' +
+      ck.map(function (k) { var c = cats[k]; return '<tr><td>' + esc(typeName(c.type)) + '</td><td>' + esc(c.cat) + '</td><td class="r">' + c.n + '</td><td class="r">' + money(c.s) + '</td><td class="r">' + (c.i ? num3(c.i) : '') + '</td><td class="r">' + (c.k ? num3(c.k) : '') + '</td></tr>'; }).join('') + '</tbody></table>';
+  }
+  h += '<h2>' + esc(t('rEntries')) + ' (' + rows.length + ')</h2>';
+  if (!rows.length) h += '<p>' + esc(t('rNone')) + '</p>';
+  else h += '<table><thead><tr>' + H.map(function (x, i) { return '<th' + (i >= 4 && i <= 6 ? ' class="r"' : '') + '>' + esc(x) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function (e) {
+      return '<tr><td style="white-space:nowrap">' + esc(showDate(e.date)) + '</td><td>' + esc(typeName(e.type)) + '</td><td>' + esc(e.category) + '</td><td>' + esc(e.item) + '</td><td class="r">' + (e.amount === '' ? '' : money(e.amount)) + '</td><td class="r">' + (e.items === '' || e.items == null ? '' : num3(e.items)) + '</td><td class="r">' + (e.kg === '' || e.kg == null ? '' : num3(e.kg)) + '</td><td>' + esc(e.note) + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  $('printArea').innerHTML = h;
+  var old = document.title;
+  document.title = 'Expenses-Donations-' + fileTag;
+  window.onafterprint = function () { document.title = old; window.onafterprint = null; };
+  setTimeout(function () { window.print(); }, 60);
+}
+function historyFilterNote() {
+  var f = S.f, a = [];
+  if (f.type) a.push(typeName(f.type));
+  if (f.cat) a.push(f.cat);
+  if (f.q.trim()) a.push('"' + f.q.trim() + '"');
+  return a.join(', ');
+}
+
+/* ---------- actions ---------- */
+function openEdit(id) {
+  var e = S.entries.filter(function (x) { return x.id === id; })[0]; if (!e) return;
+  S.form = { id: e.id, type: e.type, date: e.date, item: e.item, cat: e.category, amount: e.amount === '' ? '' : String(e.amount), qty: e.items === '' || e.items == null ? '' : String(e.items), kg: e.kg === '' || e.kg == null ? '' : String(e.kg), note: e.note, newCat: false, newName: '' };
+  S.editId = e.id; S.tab = 'add'; render(); window.scrollTo(0, 0);
+}
+function saveForm() {
+  var F = S.form;
+  if (S.busy) return;
+  if (!F.item.trim()) { setMsg(t('bad_item'), true); return; }
+  if (!F.date) { setMsg(t('chooseDate'), true); return; }
+  if (F.amount !== '' && !(Number(F.amount) >= 0)) { setMsg(t('bad_amount'), true); return; }
+  if (F.type === 'Donation') {
+    if (F.qty !== '' && !(Number(F.qty) >= 0 && Math.floor(Number(F.qty)) === Number(F.qty))) { setMsg(t('bad_qty'), true); return; }
+    if (F.kg !== '' && !(Number(F.kg) >= 0)) { setMsg(t('bad_kg'), true); return; }
+  }
+  var getCat;
+  if (F.newCat) {
+    var nm = F.newName.replace(/\s+/g, ' ').trim();
+    if (!nm) { setMsg(t('newCatName'), true); return; }
+    S.busy = true; setMsg(t('saving'));
+    var ex = S.cats.filter(function (c) { return c.toLowerCase() === nm.toLowerCase(); })[0];
+    getCat = ex ? Promise.resolve(ex) : api('addCategory', { name: nm }).then(function (r) {
+      if (!r.ok) return Promise.reject(r);
+      apply(r); return r.categories.filter(function (c) { return c.toLowerCase() === nm.toLowerCase(); })[0];
+    });
+  } else if (!F.cat) { setMsg(t('chooseCatMsg'), true); return; }
+  else { S.busy = true; setMsg(t('saving')); getCat = Promise.resolve(F.cat); }
+  getCat.then(function (cat) {
+    return api('saveEntry', { id: F.id, type: F.type, date: F.date, item: F.item, category: cat, amount: F.amount, items: F.qty, kg: F.kg, note: F.note });
+  }).then(function (r) {
+    S.busy = false;
+    if (!r.ok) { setMsg(errText(r), true); return; }
+    apply(r);
+    if (S.editId) { S.editId = null; S.tab = 'history'; S.form = blankForm(F.type); toast(t('changesSaved')); }
+    else { S.form = blankForm(F.type, F.date); toast(t('saved')); }
+    render(); window.scrollTo(0, 0);
+  }).catch(function (r) { S.busy = false; setMsg(errText(r), true); });
+}
+function deleteEntry() {
+  if (!confirm(t('confirmDel'))) return;
+  api('deleteEntry', { id: S.editId }).then(function (r) {
+    if (!r.ok) { setMsg(errText(r), true); return; }
+    apply(r); S.editId = null; S.tab = 'history'; S.form = blankForm(); toast(t('entryDeleted')); render();
+  });
+}
+function csv() {
+  var q = function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; };
+  var rows = [TX[lang].csvHead].concat(filtered().map(function (e) { return [e.date, typeName(e.type), e.category, e.item, e.amount, e.items, e.kg, e.note]; }));
+  var b = new Blob(['﻿' + rows.map(function (r) { return r.map(q).join(','); }).join('\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'expenses-donations.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+
+app.addEventListener('click', function (ev) {
+  var el = ev.target.closest('[data-tab],[data-act],[data-edit],[data-ren],[data-delcat]');
+  if (!el) return;
+  if (el.hasAttribute('data-tab')) {
+    var tb = el.getAttribute('data-tab');
+    if (tb === 'add' && S.tab === 'add' && S.editId) return;
+    if (tb !== 'add' && S.editId && S.tab === 'add') { S.editId = null; S.form = blankForm(); }
+    S.tab = tb; render(); window.scrollTo(0, 0); return;
+  }
+  if (el.hasAttribute('data-edit')) { openEdit(el.getAttribute('data-edit')); return; }
+  if (el.hasAttribute('data-ren')) {
+    var from = el.getAttribute('data-ren'), to = prompt(t('renamePrompt', { c: from }), from);
+    if (to === null || to.trim() === '' || to.trim() === from) return;
+    api('renameCategory', { from: from, to: to }).then(function (r) { if (!r.ok) { toast(errText(r)); return; } apply(r); toast(t('renamed')); render(); });
+    return;
+  }
+  if (el.hasAttribute('data-delcat')) {
+    var nm = el.getAttribute('data-delcat');
+    if (!confirm(t('confirmDelCat', { c: nm }))) return;
+    api('deleteCategory', { name: nm }).then(function (r) { if (!r.ok) { toast(errText(r)); return; } apply(r); toast(t('catDeleted')); render(); });
+    return;
+  }
+  var act = el.getAttribute('data-act');
+  if (act === 'lang') setLang(lang === 'en' ? 'hi' : 'en');
+  else if (act === 'out') signOut();
+  else if (act === 'refresh') api('load').then(function (r) { if (!r.ok) { toast(errText(r)); return; } apply(r); toast(t('updated')); render(); });
+  else if (act === 'type') { S.form.type = el.getAttribute('data-v'); render(); }
+  else if (act === 'date') { S.form.date = addDays(todayStr(), +el.getAttribute('data-v')); render(); }
+  else if (act === 'save') saveForm();
+  else if (act === 'cancel') { S.editId = null; S.form = blankForm(); S.tab = 'history'; render(); }
+  else if (act === 'del') deleteEntry();
+  else if (act === 'csv') { ev.preventDefault(); csv(); }
+  else if (act === 'pdf') { ev.preventDefault(); printReport(filtered(), S.f.all ? t('rAll') : monthLabel(S.f.month), historyFilterNote(), S.f.all ? 'all' : S.f.month); }
+  else if (act === 'pdfsum') {
+    var pl = S.entries.filter(function (e) { return S.sm.all || e.date.slice(0, 7) === S.sm.month; });
+    printReport(pl, S.sm.all ? t('rAll') : monthLabel(S.sm.month), '', S.sm.all ? 'all' : S.sm.month);
+  }
+  else if (act === 'addcat') {
+    var inp = $('newcat'), name = inp.value.replace(/\s+/g, ' ').trim();
+    if (!name) { setMsg(t('typeCat'), true); return; }
+    setMsg(t('saving'));
+    api('addCategory', { name: name }).then(function (r) { if (!r.ok) { setMsg(errText(r), true); return; } apply(r); toast(t('catAdded')); render(); });
+  }
+});
+function onField(ev) {
+  var el = ev.target, k;
+  if ((k = el.getAttribute('data-f'))) {
+    if (k === 'cat') {
+      if (el.value === '__new') { S.form.newCat = true; render(); var n = $('f_new'); if (n) n.focus(); }
+      else { S.form.newCat = false; S.form.cat = el.value; }
+    } else S.form[k] = el.value;
+  } else if ((k = el.getAttribute('data-hf'))) {
+    S.f[k] = k === 'all' ? el.checked : el.value;
+    if (k === 'all') render(); else historyList();
+  } else if ((k = el.getAttribute('data-sf'))) {
+    S.sm[k] = k === 'all' ? el.checked : el.value; render();
+  }
+}
+app.addEventListener('input', function (ev) { if (ev.target.getAttribute('data-f') !== 'cat' && !ev.target.hasAttribute('data-sf') && ev.target.getAttribute('data-hf') !== 'all' && ev.target.getAttribute('data-hf') !== 'type' && ev.target.getAttribute('data-hf') !== 'cat') onField(ev); });
+app.addEventListener('change', onField);
+
+/* start */
+var saved = store('ledgerPin');
+if (saved) {
+  S.pin = saved; app.innerHTML = '<main class="login"><p class="hint">' + esc(t('loading')) + '</p></main>';
+  api('load').then(function (r) { if (r.ok) { apply(r); S.signed = true; render(); } else { S.pin = ''; renderLogin(r.error === 'bad_pin' ? '' : errKeyOf(r)); } });
+} else renderLogin();
+})();
+</script>
+</body>
+</html>
